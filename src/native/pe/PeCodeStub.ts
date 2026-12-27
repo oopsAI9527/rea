@@ -145,21 +145,51 @@ export const peCodeStubMachine = (machine: number): boolean =>
   machine === IMAGE_FILE_MACHINE_AMD64 ||
   machine === IMAGE_FILE_MACHINE_ARM64;
 
-export const resolvePeCodeStub = (
+interface PeCodeEnd {
+  readonly rva: number;
+  readonly decoded: Exclude<DecodedStub, { kind: "jump" }> | null;
+}
+
+const followPeJumps = (
   sections: PeSectionBytes,
   machine: number,
   start: number,
-): PeCodeStub => {
+): PeCodeEnd => {
   let rva = start;
   for (let jumps = 0; jumps < MAXIMUM_JUMPS; jumps++) {
     const decoded =
       machine === IMAGE_FILE_MACHINE_ARM64
         ? decodeArm64(sections, rva)
         : decodeX86(sections, machine, rva);
-    if (decoded === null) return { kind: "code", rva };
-    if (decoded.kind !== "jump") return decoded;
-    if (!sections.executable(decoded.rva)) return { kind: "code", rva };
+    if (decoded?.kind !== "jump") return { rva, decoded };
+    if (!sections.executable(decoded.rva)) return { rva, decoded: null };
     rva = decoded.rva;
   }
-  return { kind: "code", rva: start };
+  return { rva: start, decoded: null };
+};
+
+export const resolvePeCodeStub = (
+  sections: PeSectionBytes,
+  machine: number,
+  start: number,
+): PeCodeStub => {
+  const { rva, decoded } = followPeJumps(sections, machine, start);
+  return decoded ?? { kind: "code", rva };
+};
+
+export interface PeCodeTarget {
+  readonly rva: number;
+  readonly importSlotRva: number | null;
+}
+
+export const resolvePeCodeTarget = (
+  sections: PeSectionBytes,
+  machine: number,
+  start: number,
+): PeCodeTarget => {
+  const { rva, decoded } = followPeJumps(sections, machine, start);
+  return {
+    rva,
+    importSlotRva: decoded?.kind === "indirect-jump" ? decoded.slotRva : null,
+  };
 };
